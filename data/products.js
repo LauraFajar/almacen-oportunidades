@@ -1,0 +1,42 @@
+module.exports = [
+  {
+    codigo: "P001",
+    nombre: "Nevera LG 300L",
+    marca: "LG",
+    categoria: "Neveras",
+    precio: 1500000,
+    stock: "Disponible",
+  },
+  {
+    codigo: "P002",
+    nombre: "TV Samsung 55",
+    marca: "Samsung",
+    categoria: "Televisores",
+    precio: 2200000,
+    stock: "Agotado",
+  },
+  {
+    codigo: "P003",
+    nombre: "TV Samsung 70",
+    marca: "Samsung",
+    categoria: "Televisores",
+    precio: 2200000,
+    stock: "Disponible",
+  },
+  {
+    codigo: "P004",
+    nombre: "Lavadora Whirlpool 10kg",
+    marca: "Whirlpool",
+    categoria: "Lavadoras",
+    precio: 1800000,
+    stock: "Disponible",
+  },
+  {
+    codigo: "P006",
+    nombre: "TV Hisense 70",
+    marca: "Hisense",
+    categoria: "Televisores",
+    precio: 2200000,
+    stock: "Disponible",
+  },
+];
