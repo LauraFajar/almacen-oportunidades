@@ -1,0 +1,16 @@
+{
+  "watch": [
+    "app.js",
+    "index.js",
+    "controllers",
+    "routes",
+    "services",
+    "scripts"
+  ],
+  "ext": "js,json",
+  "ignore": [
+    "auth",
+    "uploads",
+    "node_modules"
+  ]
+}
