@@ -1,1 +1,3 @@
-require("./app");
+const { bootstrap } = require("./app");
+
+bootstrap();

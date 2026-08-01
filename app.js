@@ -1,16 +1,15 @@
 const express = require("express");
+const fs = require("fs");
+const path = require("path");
 
 const whatsappRoutes = require("./routes/whatsapp.routes");
+const adminRoutes = require("./routes/admin.routes");
 
 const { startWhatsApp } = require("./services/whatsapp.service");
 const { testConnection } = require("./services/database.service");
 const { ensureConversationSchema } = require("./services/schema.service");
 
 const { processMessage } = require("./controllers/message.controller");
-
-const app = express();
-const fs = require("fs");
-const path = require("path");
 const debugEnvPaths = [
   path.resolve(".dbg", "whatsapp-flow-regression.env"),
   path.resolve(".dbg", "whatsapp-send-failure.env"),
@@ -148,9 +147,24 @@ process.on("SIGTERM", () => {
   process.exit(0);
 });
 
-app.use(express.json());
+function createApp() {
+  const app = express();
 
-app.use("/api/whatsapp", whatsappRoutes);
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+  app.use("/static", express.static(path.resolve(__dirname, "public")));
+
+  app.use("/api/whatsapp", whatsappRoutes);
+  app.use("/admin", adminRoutes);
+
+  app.get("/", (_req, res) => {
+    res.redirect("/admin");
+  });
+
+  return app;
+}
+
+const app = createApp();
 
 async function bootstrap() {
   try {
@@ -186,8 +200,15 @@ async function bootstrap() {
     console.error("❌ Error iniciando la aplicación:", error.message);
     process.exit(1);
   }
+  return app;
 }
 
-bootstrap();
+if (require.main === module) {
+  bootstrap();
+}
 
-module.exports = app;
+module.exports = {
+  app,
+  bootstrap,
+  createApp,
+};
