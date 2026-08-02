@@ -3,10 +3,16 @@ const path = require("path");
 
 const {
   downloadMediaMessage,
+  isJidBroadcast,
+  isJidGroup,
+  isJidNewsletter,
+  isJidStatusBroadcast,
+  jidDecode,
 } = require("@whiskeysockets/baileys");
 const Pino = require("pino");
 
 const { handleMessage } = require("./bot.Controller");
+const { normalizeClientPhone } = require("../services/sale.service");
 
 const debugEnvPaths = [
   path.resolve(".dbg", "whatsapp-flow-regression.env"),
@@ -108,9 +114,62 @@ async function extractPayload(sock, msg) {
   };
 }
 
+function resolveIncomingCustomerIdentity(msg) {
+  const primaryJid = msg.key.remoteJid || "";
+  const alternateJid = msg.key.remoteJidAlt || msg.key.participantAlt || "";
+
+  // Mantenemos fuera grupos, status, newsletters y broadcast, pero aceptamos
+  // chats 1:1 que puedan llegar tanto en formato PN como LID.
+  if (
+    !primaryJid ||
+    isJidGroup(primaryJid) ||
+    isJidBroadcast(primaryJid) ||
+    isJidStatusBroadcast(primaryJid) ||
+    isJidNewsletter(primaryJid)
+  ) {
+    return null;
+  }
+
+  const jidCandidates = [alternateJid, primaryJid];
+
+  for (const jid of jidCandidates) {
+    const decoded = jidDecode(jid);
+    const numberCandidate = decoded?.user || "";
+
+    try {
+      const number = normalizeClientPhone(numberCandidate);
+
+      return {
+        from: primaryJid,
+        number,
+        sourceJid: jid,
+      };
+    } catch {
+    }
+  }
+
+  return null;
+}
+
 const processMessage = async (sock, msg) => {
-  const from = msg.key.remoteJid;
-  const number = from.split("@")[0];
+  const identity = resolveIncomingCustomerIdentity(msg);
+
+  if (!identity) {
+    await reportDebug(
+      "FLOW",
+      "controllers/message.controller.js:processMessage",
+      "Mensaje omitido por JID no valido para cliente",
+      {
+        remoteJid: msg.key.remoteJid || null,
+        remoteJidAlt: msg.key.remoteJidAlt || null,
+        messageId: msg.key.id || null,
+      },
+    );
+
+    return;
+  }
+
+  const { from, number, sourceJid } = identity;
 
   const payload = await extractPayload(sock, msg);
 
@@ -121,6 +180,7 @@ const processMessage = async (sock, msg) => {
     {
       from,
       number,
+      sourceJid,
       payloadType: payload.type,
       messageId: payload.messageId,
       fromMe: Boolean(msg.key.fromMe),

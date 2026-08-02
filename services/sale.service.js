@@ -1,5 +1,38 @@
 const { pool } = require("./database.service");
 
+function normalizeClientPhone(telefono) {
+  const normalizedPhone = String(telefono ?? "").trim();
+
+  if (!/^\d{8,15}$/.test(normalizedPhone)) {
+    throw new Error("Telefono de cliente invalido para persistencia");
+  }
+
+  return normalizedPhone;
+}
+
+function serializeError(error) {
+  return {
+    message: error?.message || "Error desconocido",
+    code: error?.code || null,
+    errno: error?.errno || null,
+    sqlState: error?.sqlState || null,
+  };
+}
+
+function logPersistenceError(operation, metadata, error) {
+  console.error(
+    `❌ Error en persistencia (${operation}):`,
+    JSON.stringify(
+      {
+        ...metadata,
+        error: serializeError(error),
+      },
+      null,
+      2,
+    ),
+  );
+}
+
 function parseConversationContext(value) {
   if (!value) {
     return null;
@@ -22,7 +55,7 @@ async function upsertCliente(
     contextoConversacion = null,
   },
 ) {
-  const normalizedPhone = telefono.trim();
+  const normalizedPhone = normalizeClientPhone(telefono);
   const normalizedEmail = correo.trim().toLowerCase();
   const normalizedFlow = flujoConversacion.trim();
   const normalizedState = estadoConversacion.trim();
@@ -31,23 +64,7 @@ async function upsertCliente(
       ? JSON.stringify(contextoConversacion)
       : null;
 
-  const [existingClient] = await connection.execute(
-    `
-      SELECT
-        id_cliente,
-        correo,
-        flujo_conversacion,
-        estado_conversacion,
-        contexto_conversacion
-      FROM clientes
-      WHERE telefono = ?
-      LIMIT 1
-    `,
-    [normalizedPhone],
-  );
-
-  if (existingClient.length) {
-    const cliente = existingClient[0];
+  const updateExistingClient = async (cliente) => {
     const nextEmail = normalizedEmail || cliente.correo || null;
     const nextFlow =
       normalizedFlow || cliente.flujo_conversacion || null;
@@ -70,30 +87,86 @@ async function upsertCliente(
     );
 
     return cliente.id_cliente;
-  }
+  };
 
-  const [result] = await connection.execute(
+  const [existingClient] = await connection.execute(
     `
-      INSERT INTO clientes (
-        telefono,
+      SELECT
+        id_cliente,
         correo,
         flujo_conversacion,
         estado_conversacion,
-        contexto_conversacion,
-        ultima_interaccion_whatsapp
-      )
-      VALUES (?, ?, ?, ?, ?, NOW())
+        contexto_conversacion
+      FROM clientes
+      WHERE telefono = ?
+      LIMIT 1
     `,
-    [
-      normalizedPhone,
-      normalizedEmail || null,
-      normalizedFlow || null,
-      normalizedState || null,
-      normalizedContext,
-    ],
+    [normalizedPhone],
   );
 
-  return result.insertId;
+  if (existingClient.length) {
+    return updateExistingClient(existingClient[0]);
+  }
+
+  try {
+    const [result] = await connection.execute(
+      `
+        INSERT INTO clientes (
+          telefono,
+          correo,
+          flujo_conversacion,
+          estado_conversacion,
+          contexto_conversacion,
+          ultima_interaccion_whatsapp
+        )
+        VALUES (?, ?, ?, ?, ?, NOW())
+      `,
+      [
+        normalizedPhone,
+        normalizedEmail || null,
+        normalizedFlow || null,
+        normalizedState || null,
+        normalizedContext,
+      ],
+    );
+
+    return result.insertId;
+  } catch (error) {
+    // Si otro flujo insertó el mismo teléfono entre el SELECT y el INSERT,
+    // recuperamos el cliente existente y actualizamos su estado.
+    if (error?.code === "ER_DUP_ENTRY") {
+      const [duplicatedRows] = await connection.execute(
+        `
+          SELECT
+            id_cliente,
+            correo,
+            flujo_conversacion,
+            estado_conversacion,
+            contexto_conversacion
+          FROM clientes
+          WHERE telefono = ?
+          LIMIT 1
+        `,
+        [normalizedPhone],
+      );
+
+      if (duplicatedRows.length) {
+        return updateExistingClient(duplicatedRows[0]);
+      }
+    }
+
+    logPersistenceError(
+      "upsertCliente",
+      {
+        telefono: normalizedPhone,
+        hasEmail: Boolean(normalizedEmail),
+        flujoConversacion: normalizedFlow || null,
+        estadoConversacion: normalizedState || null,
+      },
+      error,
+    );
+    throw error;
+  }
 }
 
 const registrarInteres = async (telefono, terminoBusqueda) => {
@@ -115,6 +188,14 @@ const registrarInteres = async (telefono, terminoBusqueda) => {
     await connection.commit();
   } catch (error) {
     await connection.rollback();
+    logPersistenceError(
+      "registrarInteres",
+      {
+        telefono,
+        terminoBusqueda: terminoBusqueda?.trim?.() || null,
+      },
+      error,
+    );
     throw error;
   } finally {
     connection.release();
@@ -156,6 +237,17 @@ const registrarDocumentoCliente = async ({
     };
   } catch (error) {
     await connection.rollback();
+    logPersistenceError(
+      "registrarDocumentoCliente",
+      {
+        telefono,
+        ladoDocumento,
+        rutaArchivo,
+        mimeType: mimeType || null,
+        mensajeId: mensajeId || null,
+      },
+      error,
+    );
     throw error;
   } finally {
     connection.release();
@@ -208,6 +300,17 @@ const registrarVenta = async ({
     };
   } catch (error) {
     await connection.rollback();
+    logPersistenceError(
+      "registrarVenta",
+      {
+        telefono,
+        hasEmail: Boolean(correo),
+        productoId: producto?.id || null,
+        modalidadPago: modalidadPago || null,
+        convenio: convenio || null,
+      },
+      error,
+    );
     throw error;
   } finally {
     connection.release();
@@ -215,7 +318,7 @@ const registrarVenta = async ({
 };
 
 const obtenerContextoConversacion = async (telefono) => {
-  const normalizedPhone = telefono.trim();
+  const normalizedPhone = normalizeClientPhone(telefono);
 
   const [rows] = await pool.execute(
     `
@@ -275,6 +378,15 @@ const registrarContextoConversacion = async ({
     };
   } catch (error) {
     await connection.rollback();
+    logPersistenceError(
+      "registrarContextoConversacion",
+      {
+        telefono,
+        flujoConversacion,
+        estadoConversacion,
+      },
+      error,
+    );
     throw error;
   } finally {
     connection.release();
@@ -282,6 +394,7 @@ const registrarContextoConversacion = async ({
 };
 
 module.exports = {
+  normalizeClientPhone,
   obtenerContextoConversacion,
   registrarContextoConversacion,
   registrarDocumentoCliente,
