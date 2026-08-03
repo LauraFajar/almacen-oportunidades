@@ -206,6 +206,10 @@ function renderFieldError(message) {
   return `<span class="form-field__error">${escapeHtml(message)}</span>`;
 }
 
+function renderCsrfField(csrfToken = "") {
+  return `<input type="hidden" name="csrfToken" value="${escapeHtml(csrfToken)}" />`;
+}
+
 function renderInteresesFilterControls(filters) {
   const categoryOptions = [
     `<option value="">Todas las categorias</option>`,
@@ -345,6 +349,7 @@ function renderArticuloForm({
   categories,
   states,
   activeSearch = "",
+  csrfToken = "",
 }) {
   const isEditing = formMode === "edit";
   const action = isEditing
@@ -380,6 +385,7 @@ function renderArticuloForm({
       </div>
 
       <form method="post" action="${action}" class="admin-form">
+        ${renderCsrfField(csrfToken)}
         <input type="hidden" name="search" value="${escapeHtml(activeSearch)}" />
         <div class="form-grid">
           <label class="form-field">
@@ -452,7 +458,7 @@ function renderArticuloForm({
   `;
 }
 
-function renderArticuloRows(articulos, activeSearch) {
+function renderArticuloRows(articulos, activeSearch, csrfToken) {
   if (!articulos.length) {
     return `
       <tr>
@@ -482,6 +488,7 @@ function renderArticuloRows(articulos, activeSearch) {
             <div class="table-actions">
               <a class="inline-link" href="/admin/articulos?edit=${articulo.id}&search=${encodeURIComponent(activeSearch)}">Editar</a>
               <form method="post" action="/admin/articulos/${articulo.id}/delete" onsubmit="return confirm('Se eliminara el artículo seleccionado.');">
+                ${renderCsrfField(csrfToken)}
                 <input type="hidden" name="search" value="${escapeHtml(activeSearch)}" />
                 <button class="button-link button-link--danger" type="submit">Eliminar</button>
               </form>
@@ -501,6 +508,7 @@ function renderArticuloModule({
   formErrors,
   notice,
   activeSearch,
+  csrfToken,
 }) {
   const topCategoryMarkup = overview.topCategories.length
     ? overview.topCategories
@@ -555,7 +563,7 @@ function renderArticuloModule({
             </tr>
           </thead>
           <tbody>
-            ${renderArticuloRows(articulos, activeSearch)}
+            ${renderArticuloRows(articulos, activeSearch, csrfToken)}
           </tbody>
         </table>
       </div>
@@ -568,6 +576,7 @@ function renderArticuloModule({
       categories: overview.categories,
       states: overview.states,
       activeSearch,
+      csrfToken,
     })}
   `;
 }
@@ -650,6 +659,7 @@ async function renderArticulosPage(req, res) {
         formErrors: {},
         notice: buildStatusNotice(req.query.status),
         activeSearch,
+        csrfToken: req.adminCsrfToken,
       }),
     }),
   );
@@ -715,6 +725,7 @@ async function createArticuloAction(req, res) {
                 : "Ocurrió un error inesperado guardando el registro.",
           },
           activeSearch: String(req.body.search ?? "").trim(),
+          csrfToken: req.adminCsrfToken,
         }),
       }),
     );
@@ -767,6 +778,7 @@ async function updateArticuloAction(req, res) {
                 : "Ocurrió un error inesperado actualizando el registro.",
           },
           activeSearch: String(req.body.search ?? "").trim(),
+          csrfToken: req.adminCsrfToken,
         }),
       }),
     );

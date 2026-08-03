@@ -12,6 +12,7 @@ const {
 const Pino = require("pino");
 
 const { handleMessage } = require("./bot.Controller");
+const { createDebugReporter } = require("../services/debug.service");
 const { normalizeClientPhone } = require("../services/sale.service");
 
 const debugEnvPaths = [
@@ -21,59 +22,11 @@ const debugEnvPaths = [
 const runtimeInstanceId =
   process.env.WA_RUNTIME_INSTANCE_ID ||
   `pid-${process.pid}-boot-${Date.now()}`;
-
-function readDebugEnv() {
-  try {
-    for (const debugEnvPath of debugEnvPaths) {
-      if (!fs.existsSync(debugEnvPath)) {
-        continue;
-      }
-
-      const raw = fs.readFileSync(debugEnvPath, "utf8");
-      const env = {};
-
-      for (const line of raw.split(/\r?\n/)) {
-        if (!line || !line.includes("=")) {
-          continue;
-        }
-
-        const [key, ...rest] = line.split("=");
-        env[key] = rest.join("=");
-      }
-
-      if (env.DEBUG_SERVER_URL) {
-        return env;
-      }
-    }
-  } catch {
-  }
-
-  return {};
-}
-
-async function reportDebug(hypothesisId, location, msg, data = {}) {
-  const debugEnv = readDebugEnv();
-
-  if (!debugEnv.DEBUG_SERVER_URL) {
-    return;
-  }
-
-  try {
-    await fetch(debugEnv.DEBUG_SERVER_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId: debugEnv.DEBUG_SESSION_ID || "whatsapp-send-failure",
-        runId: process.env.DEBUG_RUN_ID || "flow-update",
-        hypothesisId,
-        location,
-        msg: `[DEBUG] ${msg}`,
-        data,
-        ts: Date.now(),
-      }),
-    });
-  } catch {}
-}
+const reportDebug = createDebugReporter({
+  debugEnvPaths,
+  defaultSessionId: "whatsapp-send-failure",
+  defaultRunId: "flow-update",
+});
 
 async function extractPayload(sock, msg) {
   const messageType = Object.keys(msg.message)[0];

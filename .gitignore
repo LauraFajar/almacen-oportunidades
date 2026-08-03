@@ -4,3 +4,4 @@ auth/
 media/
 .dbg/
 uploads/
+.app-instance-lock.json

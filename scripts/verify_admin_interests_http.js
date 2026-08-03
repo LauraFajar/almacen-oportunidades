@@ -1,9 +1,13 @@
 const { createApp } = require("../app");
 const { pool } = require("../services/database.service");
 
+process.env.ADMIN_PANEL_ACCOUNTS_JSON = JSON.stringify([
+  { username: "admin", password: "AdminPanel#2026!", role: "admin" },
+]);
+
 function buildAuthHeader() {
-  const username = process.env.ADMIN_PANEL_USER || "admin";
-  const password = process.env.ADMIN_PANEL_PASSWORD || "admin123";
+  const username = "admin";
+  const password = "AdminPanel#2026!";
   return `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}`;
 }
 
@@ -33,8 +37,8 @@ async function main() {
 
     if (
       authorizedResponse.status !== 200 ||
-      !html.includes("Gestion de intereses") ||
-      !html.includes("Distribucion por categorias")
+      !html.includes("Gestión de intereses") ||
+      !html.includes("Distribución por categorías")
     ) {
       throw new Error("La vista HTML del modulo de intereses no renderizo correctamente.");
     }

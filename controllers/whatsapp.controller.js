@@ -1,4 +1,3 @@
-const fs = require("fs");
 const path = require("path");
 
 const {
@@ -6,61 +5,64 @@ const {
   getSocket,
   sendMessageSafely,
 } = require("../services/whatsapp.service");
+const { recordSecurityEvent, extractClientIp } = require("../services/audit.service");
+const { createDebugReporter } = require("../services/debug.service");
 
-const debugEnvPath = path.resolve(".dbg", "whatsapp-send-failure.env");
-
-function readDebugEnv() {
-  try {
-    const raw = fs.readFileSync(debugEnvPath, "utf8");
-    const env = {};
-
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line || !line.includes("=")) {
-        continue;
-      }
-
-      const [key, ...rest] = line.split("=");
-      env[key] = rest.join("=");
-    }
-
-    return env;
-  } catch {
-    return {};
-  }
-}
-
-async function reportDebug(hypothesisId, location, msg, data = {}) {
-  const debugEnv = readDebugEnv();
-
-  if (!debugEnv.DEBUG_SERVER_URL) {
-    return;
-  }
-
-  try {
-    await fetch(debugEnv.DEBUG_SERVER_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId: debugEnv.DEBUG_SESSION_ID || "whatsapp-send-failure",
-        runId: process.env.DEBUG_RUN_ID || "pre-fix",
-        hypothesisId,
-        location,
-        msg: `[DEBUG] ${msg}`,
-        data,
-        ts: Date.now(),
-      }),
-    });
-  } catch {}
-}
+const reportDebug = createDebugReporter({
+  debugEnvPaths: [path.resolve(".dbg", "whatsapp-send-failure.env")],
+  defaultSessionId: "whatsapp-send-failure",
+  defaultRunId: "pre-fix",
+});
 
 const sendMessage = async (req, res) => {
+  const ipAddress = extractClientIp(req);
+  const userAgent = req.headers["user-agent"] || "";
+  const actorId = String(
+    req.apiUser?.sub || req.apiUser?.username || req.apiUser?.userId || "unknown",
+  );
+
   try {
     const { number, message } = req.body;
 
     if (!number || !message) {
+      await recordSecurityEvent({
+        channel: "api",
+        action: "whatsapp_send",
+        outcome: "validation_error",
+        actorType: "api-client",
+        actorId,
+        ipAddress,
+        userAgent,
+        requestPath: req.originalUrl,
+        metadata: {
+          reason: "missing_number_or_message",
+        },
+      });
+
       return res.status(400).json({
         success: false,
         error: "number y message son obligatorios",
+      });
+    }
+
+    if (!/^\d{8,15}$/.test(String(number).trim())) {
+      await recordSecurityEvent({
+        channel: "api",
+        action: "whatsapp_send",
+        outcome: "validation_error",
+        actorType: "api-client",
+        actorId,
+        ipAddress,
+        userAgent,
+        requestPath: req.originalUrl,
+        metadata: {
+          reason: "invalid_number_format",
+        },
+      });
+
+      return res.status(400).json({
+        success: false,
+        error: "number debe contener entre 8 y 15 dígitos",
       });
     }
 
@@ -76,6 +78,20 @@ const sendMessage = async (req, res) => {
     });
 
     if (!sock) {
+      await recordSecurityEvent({
+        channel: "api",
+        action: "whatsapp_send",
+        outcome: "whatsapp_unavailable",
+        actorType: "api-client",
+        actorId,
+        ipAddress,
+        userAgent,
+        requestPath: req.originalUrl,
+        metadata: {
+          connectionState,
+        },
+      });
+
       return res.status(500).json({
         success: false,
         error: "WhatsApp no conectado",
@@ -97,6 +113,20 @@ const sendMessage = async (req, res) => {
       connectionState: getConnectionState(),
     });
 
+    await recordSecurityEvent({
+      channel: "api",
+      action: "whatsapp_send",
+      outcome: "success",
+      actorType: "api-client",
+      actorId,
+      ipAddress,
+      userAgent,
+      requestPath: req.originalUrl,
+      metadata: {
+        jid,
+      },
+    });
+
     res.json({
       success: true,
     });
@@ -104,6 +134,19 @@ const sendMessage = async (req, res) => {
     await reportDebug("D", "controllers/whatsapp.controller.js:sendMessage", "Envío REST falló", {
       errorMessage: error.message,
       connectionState: getConnectionState(),
+    });
+    await recordSecurityEvent({
+      channel: "api",
+      action: "whatsapp_send",
+      outcome: "error",
+      actorType: "api-client",
+      actorId,
+      ipAddress,
+      userAgent,
+      requestPath: req.originalUrl,
+      metadata: {
+        errorMessage: error.message,
+      },
     });
     res.status(500).json({
       success: false,

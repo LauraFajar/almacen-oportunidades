@@ -1,19 +1,26 @@
 const { createApp } = require("../app");
 const { pool } = require("../services/database.service");
 
+process.env.ADMIN_PANEL_ACCOUNTS_JSON = JSON.stringify([
+  { username: "admin", password: "AdminPanel#2026!", role: "admin" },
+]);
+
 const ROUTES = [
-  { path: "/admin", markers: ["Dashboard administrativo inicial", "Resumen operativo"] },
-  { path: "/admin/clientes", markers: ["Modulo de clientes", "Modulo en construccion"] },
-  { path: "/admin/ventas", markers: ["Modulo de ventas", "Modulo en construccion"] },
-  { path: "/admin/articulos", markers: ["Modulo de articulos", "Modulo en construccion"] },
-  { path: "/admin/intereses", markers: ["Modulo de intereses", "Modulo en construccion"] },
-  { path: "/admin/base-datos", markers: ["Modulo de base de datos", "Modulo en construccion"] },
-  { path: "/admin/auditoria", markers: ["Modulo de auditoria", "Modulo en construccion"] },
-  { path: "/admin/usuarios", markers: ["Modulo de usuarios y roles", "Modulo en construccion"] },
+  { path: "/admin", markers: ["Panel administrativo", "Resumen operativo"] },
+  { path: "/admin/articulos", markers: ["Gestión de artículos", "Artículos registrados"] },
+  { path: "/admin/intereses", markers: ["Gestión de intereses", "Distribución por categorías"] },
 ];
 
+function buildAuthHeader() {
+  return `Basic ${Buffer.from("admin:AdminPanel#2026!").toString("base64")}`;
+}
+
 async function verifyRoute(baseUrl, routeConfig) {
-  const response = await fetch(`${baseUrl}${routeConfig.path}`);
+  const response = await fetch(`${baseUrl}${routeConfig.path}`, {
+    headers: {
+      Authorization: buildAuthHeader(),
+    },
+  });
   const html = await response.text();
 
   const missingMarkers = routeConfig.markers.filter(
@@ -35,10 +42,26 @@ async function main() {
   try {
     const { port } = server.address();
     const baseUrl = `http://127.0.0.1:${port}`;
+    const unauthorizedResponse = await fetch(`${baseUrl}/admin`);
+
+    if (unauthorizedResponse.status !== 401) {
+      throw new Error(`El panel debería responder 401 sin credenciales y respondió ${unauthorizedResponse.status}.`);
+    }
+
     const results = [];
 
     for (const routeConfig of ROUTES) {
       results.push(await verifyRoute(baseUrl, routeConfig));
+    }
+
+    const removedModule = await fetch(`${baseUrl}/admin/clientes`, {
+      headers: {
+        Authorization: buildAuthHeader(),
+      },
+    });
+
+    if (removedModule.status !== 404) {
+      throw new Error(`La ruta /admin/clientes debería responder 404 y respondió ${removedModule.status}.`);
     }
 
     const failures = results.filter((result) => !result.ok);

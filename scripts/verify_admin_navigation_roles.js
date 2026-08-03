@@ -4,9 +4,9 @@ const { pool } = require("../services/database.service");
 const originalAccounts = process.env.ADMIN_PANEL_ACCOUNTS_JSON;
 
 process.env.ADMIN_PANEL_ACCOUNTS_JSON = JSON.stringify([
-  { username: "admin", password: "admin123", role: "admin" },
-  { username: "catalogo", password: "catalogo123", role: "catalogo" },
-  { username: "analista", password: "analista123", role: "analista" },
+  { username: "admin", password: "AdminPanel#2026!", role: "admin" },
+  { username: "catalogo", password: "Catalogo#2026!", role: "catalogo" },
+  { username: "analista", password: "Analista#2026!", role: "analista" },
 ]);
 
 function authHeader(username, password) {
@@ -43,7 +43,7 @@ async function main() {
     const { port } = server.address();
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    const adminPage = await fetchText(`${baseUrl}/admin`, "admin", "admin123");
+    const adminPage = await fetchText(`${baseUrl}/admin`, "admin", "AdminPanel#2026!");
     const adminLinks = extractSidebarLinks(adminPage.text);
     if (
       adminPage.status !== 200 ||
@@ -59,7 +59,7 @@ async function main() {
       throw new Error("La navegacion del rol admin no coincide con los modulos permitidos.");
     }
 
-    const catalogoPage = await fetchText(`${baseUrl}/admin`, "catalogo", "catalogo123");
+    const catalogoPage = await fetchText(`${baseUrl}/admin`, "catalogo", "Catalogo#2026!");
     const catalogoLinks = extractSidebarLinks(catalogoPage.text);
     if (
       catalogoPage.status !== 200 ||
@@ -70,7 +70,7 @@ async function main() {
       throw new Error("La navegacion del rol catalogo no coincide con los modulos permitidos.");
     }
 
-    const analistaPage = await fetchText(`${baseUrl}/admin`, "analista", "analista123");
+    const analistaPage = await fetchText(`${baseUrl}/admin`, "analista", "Analista#2026!");
     const analistaLinks = extractSidebarLinks(analistaPage.text);
     if (
       analistaPage.status !== 200 ||
@@ -83,7 +83,7 @@ async function main() {
 
     const forbiddenForCatalogo = await fetch(`${baseUrl}/admin/intereses`, {
       headers: {
-        Authorization: authHeader("catalogo", "catalogo123"),
+        Authorization: authHeader("catalogo", "Catalogo#2026!"),
       },
     });
     if (forbiddenForCatalogo.status !== 403) {
@@ -92,7 +92,7 @@ async function main() {
 
     const forbiddenForAnalista = await fetch(`${baseUrl}/admin/articulos`, {
       headers: {
-        Authorization: authHeader("analista", "analista123"),
+        Authorization: authHeader("analista", "Analista#2026!"),
       },
     });
     if (forbiddenForAnalista.status !== 403) {
@@ -101,7 +101,7 @@ async function main() {
 
     const removedModule = await fetch(`${baseUrl}/admin/clientes`, {
       headers: {
-        Authorization: authHeader("admin", "admin123"),
+        Authorization: authHeader("admin", "AdminPanel#2026!"),
       },
     });
     if (removedModule.status !== 404) {

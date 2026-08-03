@@ -1,12 +1,61 @@
 const { createApp } = require("../app");
 const { pool, query } = require("../services/database.service");
 
-async function postForm(baseUrl, path, fields) {
-  const body = new URLSearchParams(fields);
+process.env.ADMIN_PANEL_ACCOUNTS_JSON = JSON.stringify([
+  { username: "admin", password: "AdminPanel#2026!", role: "admin" },
+]);
+
+function buildAuthHeader() {
+  return `Basic ${Buffer.from("admin:AdminPanel#2026!").toString("base64")}`;
+}
+
+function extractCsrfToken(html) {
+  const tokenMatch = html.match(/name="csrfToken"\s+value="([^"]+)"/);
+  return tokenMatch?.[1] || "";
+}
+
+function extractCsrfCookie(setCookieHeaders = []) {
+  const cookieSource = Array.isArray(setCookieHeaders) ? setCookieHeaders : [setCookieHeaders];
+  const csrfCookie = cookieSource.find((item) => String(item).startsWith("admin_csrf="));
+
+  return csrfCookie ? csrfCookie.split(";")[0] : "";
+}
+
+async function getAdminArtifacts(baseUrl) {
+  const response = await fetch(`${baseUrl}/admin/articulos`, {
+    headers: {
+      Authorization: buildAuthHeader(),
+    },
+  });
+
+  const html = await response.text();
+  const csrfToken = extractCsrfToken(html);
+  const setCookieHeaders = response.headers.getSetCookie
+    ? response.headers.getSetCookie()
+    : [response.headers.get("set-cookie")].filter(Boolean);
+  const csrfCookie = extractCsrfCookie(setCookieHeaders);
+
+  if (response.status !== 200 || !csrfToken || !csrfCookie) {
+    throw new Error("No se pudo obtener el token CSRF o la cookie del panel.");
+  }
+
+  return {
+    csrfToken,
+    cookieHeader: csrfCookie,
+  };
+}
+
+async function postForm(baseUrl, path, fields, adminArtifacts) {
+  const body = new URLSearchParams({
+    ...fields,
+    csrfToken: adminArtifacts.csrfToken,
+  });
 
   return fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: {
+      Authorization: buildAuthHeader(),
+      Cookie: adminArtifacts.cookieHeader,
       "Content-Type": "application/x-www-form-urlencoded",
     },
     body,
@@ -22,6 +71,7 @@ async function main() {
   try {
     const { port } = server.address();
     const baseUrl = `http://127.0.0.1:${port}`;
+    const adminArtifacts = await getAdminArtifacts(baseUrl);
 
     const createResponse = await postForm(baseUrl, "/admin/articulos/new", {
       referencia: uniqueReference,
@@ -34,7 +84,7 @@ async function main() {
       estado: "Disponible",
       precio: "123456",
       search: "",
-    });
+    }, adminArtifacts);
 
     console.log(`CREATE ${createResponse.status}`);
 
@@ -65,6 +115,7 @@ async function main() {
         precio: "654321",
         search: "",
       },
+      adminArtifacts,
     );
 
     console.log(`UPDATE ${updateResponse.status}`);
@@ -84,6 +135,7 @@ async function main() {
       baseUrl,
       `/admin/articulos/${articuloId}/delete`,
       { search: "" },
+      adminArtifacts,
     );
 
     console.log(`DELETE ${deleteResponse.status}`);

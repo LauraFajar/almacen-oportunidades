@@ -1,13 +1,32 @@
 const express = require("express");
 const fs = require("fs");
 const path = require("path");
+const helmet = require("helmet");
+const cookieParser = require("cookie-parser");
+const rateLimit = require("express-rate-limit");
 
 const whatsappRoutes = require("./routes/whatsapp.routes");
 const adminRoutes = require("./routes/admin.routes");
 
+const { createDebugReporter } = require("./services/debug.service");
+const { getMessageQueueSnapshot, waitForMessageQueueIdle } = require("./services/message-queue.service");
+const {
+  startObservabilityHeartbeat,
+  stopObservabilityHeartbeat,
+} = require("./services/message-observability.service");
+const {
+  purgeRetentionControlledData,
+  startRetentionPolicyScheduler,
+  stopRetentionPolicyScheduler,
+} = require("./services/retention.service");
 const { startWhatsApp } = require("./services/whatsapp.service");
 const { testConnection } = require("./services/database.service");
 const { ensureConversationSchema } = require("./services/schema.service");
+const {
+  getSecurityConfig,
+  isProductionEnv,
+  validateProductionEnvOrThrow,
+} = require("./services/env.service");
 
 const { processMessage } = require("./controllers/message.controller");
 const debugEnvPaths = [
@@ -21,58 +40,11 @@ const runtimeInstanceId =
   `pid-${process.pid}-boot-${Date.now()}`;
 
 process.env.WA_RUNTIME_INSTANCE_ID = runtimeInstanceId;
-
-function readDebugEnv() {
-  try {
-    for (const debugEnvPath of debugEnvPaths) {
-      if (!fs.existsSync(debugEnvPath)) {
-        continue;
-      }
-
-      const raw = fs.readFileSync(debugEnvPath, "utf8");
-      const env = {};
-
-      for (const line of raw.split(/\r?\n/)) {
-        if (!line || !line.includes("=")) {
-          continue;
-        }
-
-        const [key, ...rest] = line.split("=");
-        env[key] = rest.join("=");
-      }
-
-      if (env.DEBUG_SERVER_URL) {
-        return env;
-      }
-    }
-  } catch {}
-
-  return {};
-}
-
-async function reportDebug(hypothesisId, location, msg, data = {}) {
-  const debugEnv = readDebugEnv();
-
-  if (!debugEnv.DEBUG_SERVER_URL) {
-    return;
-  }
-
-  try {
-    await fetch(debugEnv.DEBUG_SERVER_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId: debugEnv.DEBUG_SESSION_ID || "whatsapp-flow-regression",
-        runId: process.env.DEBUG_RUN_ID || "pre-fix",
-        hypothesisId,
-        location,
-        msg: `[DEBUG] ${msg}`,
-        data,
-        ts: Date.now(),
-      }),
-    });
-  } catch {}
-}
+const reportDebug = createDebugReporter({
+  debugEnvPaths,
+  defaultSessionId: "whatsapp-flow-regression",
+  defaultRunId: "pre-fix",
+});
 
 function isPidRunning(pid) {
   if (!pid || pid === process.pid) {
@@ -139,19 +111,53 @@ function acquireRuntimeLock() {
 
 process.on("exit", releaseRuntimeLock);
 process.on("SIGINT", () => {
+  stopObservabilityHeartbeat();
+  stopRetentionPolicyScheduler();
   releaseRuntimeLock();
   process.exit(0);
 });
 process.on("SIGTERM", () => {
+  stopObservabilityHeartbeat();
+  stopRetentionPolicyScheduler();
   releaseRuntimeLock();
   process.exit(0);
 });
 
 function createApp() {
   const app = express();
+  const securityConfig = getSecurityConfig();
+  const globalLimiter = rateLimit({
+    windowMs: securityConfig.globalRateLimitWindowMs,
+    max: securityConfig.globalRateLimitMax,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
 
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: false }));
+  if (isProductionEnv()) {
+    app.set("trust proxy", 1);
+  }
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", "data:", "https:"],
+          connectSrc: ["'self'"],
+          objectSrc: ["'none'"],
+          frameAncestors: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+        },
+      },
+    }),
+  );
+  app.use(globalLimiter);
+  app.use(express.json({ limit: "200kb" }));
+  app.use(express.urlencoded({ extended: false, limit: "100kb" }));
+  app.use(cookieParser());
   app.use("/static", express.static(path.resolve(__dirname, "public")));
 
   app.use("/api/whatsapp", whatsappRoutes);
@@ -168,6 +174,7 @@ const app = createApp();
 
 async function bootstrap() {
   try {
+    validateProductionEnvOrThrow();
     acquireRuntimeLock();
 
     await reportDebug("A", "app.js:bootstrap", "Bootstrap iniciado", {
@@ -182,6 +189,12 @@ async function bootstrap() {
 
     await ensureConversationSchema();
     console.log("✅ Esquema conversacional verificado");
+
+    await purgeRetentionControlledData();
+    startRetentionPolicyScheduler();
+    startObservabilityHeartbeat(() => ({
+      queue: getMessageQueueSnapshot(),
+    }));
 
     await startWhatsApp(processMessage);
 
@@ -211,4 +224,5 @@ module.exports = {
   app,
   bootstrap,
   createApp,
+  waitForMessageQueueIdle,
 };

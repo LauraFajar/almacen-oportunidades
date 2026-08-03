@@ -9,6 +9,12 @@ const fs = require("fs");
 const path = require("path");
 const qrcode = require("qrcode-terminal");
 const Pino = require("pino");
+const { createDebugReporter } = require("./debug.service");
+const {
+  enqueueIncomingMessages,
+  initializeMessageQueue,
+  recoverPersistedInboxMessages,
+} = require("./message-queue.service");
 
 let sock = null;
 const debugEnvPaths = [
@@ -45,60 +51,11 @@ function parseVersionOverride(rawValue) {
   return parts.length === 3 ? parts : null;
 }
 
-function readDebugEnv() {
-  try {
-    for (const debugEnvPath of debugEnvPaths) {
-      if (!fs.existsSync(debugEnvPath)) {
-        continue;
-      }
-
-      const raw = fs.readFileSync(debugEnvPath, "utf8");
-      const env = {};
-
-      for (const line of raw.split(/\r?\n/)) {
-        if (!line || !line.includes("=")) {
-          continue;
-        }
-
-        const [key, ...rest] = line.split("=");
-        env[key] = rest.join("=");
-      }
-
-      if (env.DEBUG_SERVER_URL) {
-        return env;
-      }
-    }
-  } catch {
-  }
-
-  return {};
-}
-
-async function reportDebug(hypothesisId, location, msg, data = {}) {
-  const debugEnv = readDebugEnv();
-  const url = debugEnv.DEBUG_SERVER_URL;
-  const sessionId = debugEnv.DEBUG_SESSION_ID || "whatsapp-qr-terminal";
-
-  if (!url) {
-    return;
-  }
-
-  try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sessionId,
-        runId: debugRunId,
-        hypothesisId,
-        location,
-        msg: `[DEBUG] ${msg}`,
-        data,
-        ts: Date.now(),
-      }),
-    });
-  } catch {}
-}
+const reportDebug = createDebugReporter({
+  debugEnvPaths,
+  defaultSessionId: "whatsapp-qr-terminal",
+  defaultRunId: debugRunId,
+});
 
 async function resolveWaVersion() {
   const envVersion = parseVersionOverride(process.env.WA_BAILEYS_VERSION);
@@ -158,6 +115,7 @@ function isTransientConnectionError(error) {
 
 async function startWhatsApp(processMessage) {
   const socketTag = `socket-${++socketSequence}`;
+  initializeMessageQueue(processMessage);
 
   await reportDebug("A", "services/whatsapp.service.js:startWhatsApp", "Inicio de startWhatsApp", {
     authExists: fs.existsSync(authPath),
@@ -186,6 +144,8 @@ async function startWhatsApp(processMessage) {
     connectTimeoutMs: 60000,
     defaultQueryTimeoutMs: 60000,
   });
+
+  await recoverPersistedInboxMessages(sock);
 
   await reportDebug("D", "services/whatsapp.service.js:makeWASocket", "Socket creado", {
     hasAuthState: Boolean(state),
@@ -258,31 +218,30 @@ async function startWhatsApp(processMessage) {
 
   // AQUÍ sí existe sock
   sock.ev.on("messages.upsert", async ({ messages, type }) => {
-    if (type !== "notify") return;
-
-    const msg = messages[0];
-
-    if (!msg.message || msg.key.fromMe) {
+    if (type !== "notify") {
       return;
     }
 
-    await reportDebug("A", "services/whatsapp.service.js:messages.upsert", "Mensaje entrante recibido por socket", {
-      pid: process.pid,
-      runtimeInstanceId,
-      socketTag,
-      type,
-      remoteJid: msg.key.remoteJid,
-      messageId: msg.key.id,
-      messageKeys: Object.keys(msg.message || {}),
-    });
-
     try {
-      await processMessage(sock, msg);
+      const summary = await enqueueIncomingMessages({
+        sock,
+        messages,
+        type,
+      });
+
+      await reportDebug("A", "services/whatsapp.service.js:messages.upsert", "Lote de mensajes entrantes encolado", {
+        pid: process.pid,
+        runtimeInstanceId,
+        socketTag,
+        type,
+        batchSize: Array.isArray(messages) ? messages.length : 0,
+        summary,
+      });
     } catch (error) {
       await reportDebug(
         "E",
         "services/whatsapp.service.js:messages.upsert",
-        "Error procesando mensaje entrante",
+        "Error encolando lote de mensajes entrantes",
         {
           errorMessage: error.message,
           statusCode: error?.output?.statusCode || null,
@@ -290,12 +249,11 @@ async function startWhatsApp(processMessage) {
           pid: process.pid,
           runtimeInstanceId,
           socketTag,
-          remoteJid: msg.key.remoteJid,
-          messageId: msg.key.id,
+          batchSize: Array.isArray(messages) ? messages.length : 0,
         },
       );
 
-      console.error("❌ Error procesando mensaje de WhatsApp:", error.message);
+      console.error("❌ Error encolando mensajes de WhatsApp:", error.message);
     }
   });
 }

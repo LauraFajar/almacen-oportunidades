@@ -58,7 +58,7 @@ Variables de entorno:
 Si no están definidas, el entorno local usa valores por defecto:
 
 - usuario: `admin`
-- contraseña: `admin123`
+- contraseña: definida por `ADMIN_PANEL_ACCOUNTS_JSON` o `ADMIN_PANEL_PASSWORD`
 
 Se recomienda cambiar estas credenciales antes de cualquier despliegue compartido.
 
